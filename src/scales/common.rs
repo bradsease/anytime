@@ -1,10 +1,17 @@
 use crate::constants::{DAY_SECONDS, JD_TO_MJD, TAI_UTC};
+use chrono::TimeDelta;
 
 pub(crate) struct UtcDay {
     pub(crate) midnight_jd: f64,
     pub(crate) scaled_fractional_day: f64,
     pub(crate) fractional_day_scale: f64,
     pub(crate) tai_minus_utc: f64,
+}
+
+struct TaiUtcDay {
+    tai_midnight: TimeDelta,
+    utc_midnight: TimeDelta,
+    tai_per_utc: f64,
 }
 
 pub(crate) fn utc_day(jd1: f64, jd2: f64) -> UtcDay {
@@ -46,6 +53,46 @@ pub(crate) fn utc_day(jd1: f64, jd2: f64) -> UtcDay {
         scaled_fractional_day,
         fractional_day_scale,
         tai_minus_utc: today_offset + (scaled_fractional_day - fractional_day) * DAY_SECONDS,
+    }
+}
+
+/// Convert a TAI value to UTC using the linear map for its UTC day.
+pub(crate) fn utc_from_tai(tai: TimeDelta) -> Option<TimeDelta> {
+    if tai < first_tai_midnight() {
+        return None;
+    }
+
+    let seconds = tai.num_seconds();
+    let nanoseconds = tai.subsec_nanos();
+    let jd1 = (seconds / 86_400) as f64;
+    let jd2 = ((seconds % 86_400) as f64 + nanoseconds as f64 * 1e-9) / DAY_SECONDS;
+    let mut day = tai_utc_day(utc_day(jd1, jd2));
+    if tai < day.tai_midnight {
+        day = tai_utc_day(utc_day(jd1 - 1.0, jd2));
+    }
+
+    let elapsed = tai - day.tai_midnight;
+    let elapsed_nanoseconds = elapsed.num_seconds() as f64 * 1e9 + elapsed.subsec_nanos() as f64;
+    Some(
+        day.utc_midnight
+            + TimeDelta::nanoseconds((elapsed_nanoseconds / day.tai_per_utc).round() as i64),
+    )
+}
+
+fn first_tai_midnight() -> TimeDelta {
+    let (utc_start, base_offset, reference_mjd, drift) = TAI_UTC[0];
+    let offset = base_offset + (utc_start - JD_TO_MJD - reference_mjd) * drift;
+    TimeDelta::seconds((utc_start * DAY_SECONDS) as i64)
+        + TimeDelta::nanoseconds((offset * 1e9).round() as i64)
+}
+
+fn tai_utc_day(day: UtcDay) -> TaiUtcDay {
+    let utc_midnight = TimeDelta::seconds((day.midnight_jd * DAY_SECONDS) as i64);
+    TaiUtcDay {
+        tai_midnight: utc_midnight
+            + TimeDelta::nanoseconds((day.tai_minus_utc * 1e9).round() as i64),
+        utc_midnight,
+        tai_per_utc: day.fractional_day_scale,
     }
 }
 

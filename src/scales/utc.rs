@@ -1,4 +1,5 @@
 use crate::macros::{impl_from_anytime, impl_time_series_from};
+use crate::scales::common::utc_from_tai;
 use crate::scales::{GPST, TAI, TCB, TCG, TDB, TT, UT1};
 use crate::{Scale, Time};
 
@@ -26,13 +27,23 @@ impl_time_series_from!(GPST => UTC);
 
 impl From<Time<TAI>> for Time<UTC> {
     fn from(tai: Time<TAI>) -> Self {
-        let mut utc = tai.shift_scale_secs(0.0);
+        let Some(value) = utc_from_tai(tai.value) else {
+            let mut utc = tai.shift_scale_secs(0.0);
 
-        for _ in 0..3 {
-            let guessed_tai: Time<TAI> = utc.clone().into();
-            utc.value += tai.value - guessed_tai.value;
+            for _ in 0..3 {
+                let guessed_tai: Time<TAI> = utc.clone().into();
+                utc.value += tai.value - guessed_tai.value;
+            }
+
+            return utc;
+        };
+
+        let mut utc = Time::new(value);
+        // Preserve exact closure when the linear inverse lands beside a nanosecond boundary.
+        for _ in 0..2 {
+            let round_trip: Time<TAI> = utc.clone().into();
+            utc.value += tai.value - round_trip.value;
         }
-
         utc
     }
 }
@@ -98,6 +109,14 @@ mod tests {
         let tai_time = Time::<TAI>::from_jd(2458000.0);
         let utc_time: Time<UTC> = tai_time.into();
         assert_eq!(utc_time.value, TimeDelta::seconds(2458000 * 86400 - 37));
+    }
+
+    #[test]
+    fn tai_to_utc_round_trips_leap_second() {
+        let utc = Time::<UTC>::from_isot_str("2016-12-31T23:59:60").unwrap();
+        let tai: Time<TAI> = utc.clone().into();
+
+        assert_eq!(Time::<UTC>::from(tai).value, utc.value);
     }
 
     #[test]
