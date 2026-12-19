@@ -90,4 +90,11 @@ mod tests {
         assert_round_trip::<UT1, TAI>(Time::<UT1>::from_jd(2_457_754.5));
         assert_round_trip::<UTC, TAI>(Time::<UTC>::from_jd(2_457_754.5));
     }
+
+    #[test]
+    fn test_pre_1972_utc_gregorian_to_tai_includes_daily_drift() {
+        let utc: Time<UTC> = "1961-01-01T12:00:00".parse().unwrap();
+        assert_eq!(utc.tai().gregorian().to_string(), "1961-01-01 12:00:01.423466");
+        assert_round_trip::<UTC, TAI>(utc);
+    }
 }
