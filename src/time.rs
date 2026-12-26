@@ -137,10 +137,10 @@ impl<S: Scale> Time<S> {
     /// assert_eq!(time.gregorian().to_string(), "2000-01-01 12:00:00");
     /// ```
     pub fn from_split_jd(jd1: f64, jd2: f64) -> Self {
-        let jd1_seconds = (jd1 * DAY_SECONDS).round() as i64;
+        let jd1_seconds = jd1 * DAY_SECONDS;
         let jd2_seconds = jd2 * DAY_SECONDS;
-        let seconds = jd1_seconds + jd2_seconds.trunc() as i64;
-        let nanoseconds = (jd2_seconds.fract() * 1e9).round() as i64;
+        let seconds = jd1_seconds.trunc() as i64 + jd2_seconds.trunc() as i64;
+        let nanoseconds = ((jd1_seconds.fract() + jd2_seconds.fract()) * 1e9).round() as i64;
 
         Time::new(TimeDelta::seconds(seconds) + TimeDelta::nanoseconds(nanoseconds))
     }
@@ -467,6 +467,23 @@ mod tests {
     fn test_from_split_jd() {
         let time = Time::<UTC>::from_split_jd(2451545.0, 0.75);
         assert_eq!(time.value, TimeDelta::seconds(2451545 * 86400 + 64800));
+    }
+
+    #[test]
+    fn split_jd_preserves_fractional_seconds_in_both_parts() {
+        let epoch = Time::<TAI>::from_split_jd(2_451_545.0, 0.0);
+        for fraction in [0.25, -0.25] {
+            let offset = fraction / DAY_SECONDS;
+            let first = Time::<TAI>::from_split_jd(offset, 2_451_545.0);
+            let second = Time::<TAI>::from_split_jd(2_451_545.0, offset);
+            assert_eq!(
+                first.clone() - epoch.clone(),
+                TimeDelta::milliseconds((fraction * 1000.0) as i64)
+            );
+            assert_eq!(first, second);
+        }
+        let time = Time::<TAI>::from_split_jd(0.25 / DAY_SECONDS, 0.25 / DAY_SECONDS);
+        assert_eq!(time.value, TimeDelta::milliseconds(500));
     }
 
     #[test]
