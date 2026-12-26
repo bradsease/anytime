@@ -119,8 +119,8 @@ impl<S: Scale> Time<S> {
     pub fn from_jd(jd: f64) -> Self {
         let total_seconds = jd * DAY_SECONDS;
         let seconds = total_seconds.trunc() as i64;
-        let nanoseconds = ((total_seconds.fract()) * 1e9) as u32;
-        Time::new(TimeDelta::new(seconds, nanoseconds).unwrap())
+        let nanoseconds = (total_seconds.fract() * 1e9) as i64;
+        Time::new(TimeDelta::seconds(seconds) + TimeDelta::nanoseconds(nanoseconds))
     }
 
     /// Creates a time from a two-part Julian Date.
@@ -456,6 +456,13 @@ mod tests {
     #[test]
     fn test_jd() {
         assert_eq!(Time::<UTC>::from_jd(0.).jd(), 0.0);
+    }
+
+    #[test]
+    fn from_jd_preserves_negative_fractional_seconds() {
+        let epoch = Time::<TAI>::from_jd(0.0);
+        let before = Time::<TAI>::from_jd(-0.5 / DAY_SECONDS);
+        assert_eq!(before - epoch, TimeDelta::milliseconds(-500));
     }
 
     #[test]
