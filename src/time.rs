@@ -2,7 +2,7 @@ use crate::anytime::AnyTime;
 use crate::constants::{DAY_SECONDS, JD_TO_MJD, JD_TO_UNIX_SECONDS};
 use crate::macros::impl_to_scale;
 use crate::scales;
-use chrono::{NaiveDate, NaiveDateTime, ParseError, TimeDelta, Timelike};
+use chrono::{FixedOffset, NaiveDate, NaiveDateTime, ParseError, TimeDelta, Timelike};
 use std::cmp::Ordering;
 use std::marker::PhantomData;
 use std::ops::Sub;
@@ -60,11 +60,15 @@ pub trait Scale {
     /// The standard acronym for the scale.
     const NAME: &'static str;
 
+    /// Fixed civil offset for a scale that follows UTC with a shifted clock.
+    ///
+    /// For example, [`scales::GLONASST`] applies +03:00 to the UTC calendar.
+    const UTC_DAY_OFFSET: Option<FixedOffset> = None;
+
     /// Whether the scale uses UTC's variable-length civil day.
     ///
-    /// This is `true` only for [`crate::scales::UTC`]. Other supported scales
-    /// use uniform 86,400-second days.
-    const USES_UTC_DAY_SCALING: bool = false;
+    /// This is `true` for [`scales::UTC`] and [`scales::GLONASST`].
+    const USES_UTC_DAY_SCALING: bool = Self::UTC_DAY_OFFSET.is_some();
 }
 
 impl<S: Scale> Time<S> {
@@ -152,7 +156,7 @@ impl<S: Scale> Time<S> {
 
     /// Returns this time as a proleptic Gregorian date and time in its scale.
     ///
-    /// For UTC, a leap second is represented using Chrono's leap-second form,
+    /// For UTC and GLONASST, a leap second uses Chrono's leap-second form,
     /// where the nanosecond component can reach one billion.
     ///
     /// # Examples
@@ -166,6 +170,13 @@ impl<S: Scale> Time<S> {
     pub fn gregorian(&self) -> NaiveDateTime {
         if !S::USES_UTC_DAY_SCALING {
             return uniform_gregorian(self.value);
+        }
+        if let Some(offset) = S::UTC_DAY_OFFSET {
+            // Apply the UTC day's scaling before moving the civil clock.
+            // A FixedOffset preserves Chrono's leap-second representation.
+            let utc: Time<scales::UTC> =
+                self.shift_scale_secs(-f64::from(offset.local_minus_utc()));
+            return utc.gregorian() + offset;
         }
 
         let (jd1, jd2) = self.split_jd();
@@ -200,6 +211,10 @@ impl<S: Scale> Time<S> {
     pub fn from_gregorian(gregorian: NaiveDateTime) -> Self {
         if !S::USES_UTC_DAY_SCALING {
             return Self::new(uniform_time(gregorian));
+        }
+        if let Some(offset) = S::UTC_DAY_OFFSET {
+            return Time::<scales::UTC>::from_gregorian(gregorian - offset)
+                .shift_scale_secs(f64::from(offset.local_minus_utc()));
         }
 
         let midnight = gregorian
