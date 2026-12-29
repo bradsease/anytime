@@ -494,6 +494,24 @@ mod tests {
     }
 
     #[test]
+    fn split_jd_preserves_fraction_in_large_component() {
+        let epoch = Time::<TAI>::from_split_jd(2_451_545.0, 0.0);
+        for offset in [0.000_001, -0.000_001] {
+            let precise = Time::<TAI>::from_split_jd(2_451_545.0, offset);
+            let combined = 2_451_545.0 + offset;
+            for time in [
+                Time::<TAI>::from_split_jd(combined, 0.0),
+                Time::<TAI>::from_split_jd(0.0, combined),
+            ] {
+                let error = (time - precise.clone()).num_nanoseconds().unwrap().abs();
+                assert!(error < 40_000, "difference was {error} ns");
+            }
+            let expected = (offset * DAY_SECONDS * 1e9).round() as i64;
+            assert_eq!((precise - epoch.clone()).num_nanoseconds(), Some(expected));
+        }
+    }
+
+    #[test]
     fn test_mjd() {
         assert_eq!(Time::<UTC>::from_jd(0.).mjd(), -JD_TO_MJD);
     }
