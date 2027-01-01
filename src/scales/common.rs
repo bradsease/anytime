@@ -37,15 +37,16 @@ pub(crate) fn utc_day(jd1: f64, jd2: f64) -> UtcDay {
 
     let daily_drift = 2.0 * (midday_offset - today_offset);
     let boundary_jump = tomorrow_offset - (today_offset + daily_drift);
-    let fractional_day_scale =
-        (DAY_SECONDS + boundary_jump) / DAY_SECONDS * (DAY_SECONDS + daily_drift) / DAY_SECONDS;
+    let fractional_day_scale = (DAY_SECONDS + boundary_jump) / DAY_SECONDS;
     let scaled_fractional_day = fractional_day * fractional_day_scale;
 
     UtcDay {
         midnight_jd,
         scaled_fractional_day,
         fractional_day_scale,
-        tai_minus_utc: today_offset + (scaled_fractional_day - fractional_day) * DAY_SECONDS,
+        tai_minus_utc: today_offset
+            + (scaled_fractional_day - fractional_day) * DAY_SECONDS
+            + fractional_day * daily_drift,
     }
 }
 
