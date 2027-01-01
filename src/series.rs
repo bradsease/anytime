@@ -1,4 +1,7 @@
-use crate::{scales::TAI, Time};
+use crate::{
+    scales::{TAI, UTC},
+    Time,
+};
 use chrono::TimeDelta;
 
 /// A collection of time values associated with a specific time scale.
@@ -37,6 +40,8 @@ pub struct TimeSeriesRange<S> {
     next: Option<Time<S>>,
     end: Time<S>,
     step: TimeDelta,
+    // A UTC day can span 86,401 elapsed seconds in 86,400 stored seconds.
+    tai_cursor: Option<Time<TAI>>,
 }
 
 impl<S> TimeSeries<S> {
@@ -255,17 +260,22 @@ impl<S: crate::Scale> Iterator for TimeSeriesRange<S> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let current = self.next.take()?;
-        self.next = current
-            .value
-            .checked_add(&self.step)
-            .map(Time::new)
-            .filter(|next| {
-                if self.step > TimeDelta::zero() {
-                    next < &self.end
-                } else {
-                    next > &self.end
-                }
-            });
+        let next = if let Some(tai) = &mut self.tai_cursor {
+            // Keep rounding in the UTC conversion out of subsequent steps.
+            tai.value.checked_add(&self.step).map(|value| {
+                tai.value = value;
+                Time::new(tai.clone().utc().value)
+            })
+        } else {
+            current.value.checked_add(&self.step).map(Time::new)
+        };
+        self.next = next.filter(|next| {
+            if self.step > TimeDelta::zero() {
+                next < &self.end
+            } else {
+                next > &self.end
+            }
+        });
         Some(current)
     }
 }
@@ -275,6 +285,7 @@ impl<S: crate::Scale> TimeSeries<S> {
     ///
     /// Positive steps generate ascending ranges and negative steps generate
     /// descending ranges. A range whose step points away from its end is empty.
+    /// UTC steps measure elapsed time, including leap seconds.
     ///
     /// # Panics
     ///
@@ -288,7 +299,10 @@ impl<S: crate::Scale> TimeSeries<S> {
             start > end
         };
 
+        let tai_cursor =
+            (has_values && S::USES_UTC_DAY_SCALING).then(|| Time::<UTC>::new(start.value).tai());
         TimeSeriesRange {
+            tai_cursor,
             next: has_values.then_some(start),
             end,
             step,
@@ -308,7 +322,6 @@ impl<S: crate::Scale> TimeSeries<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scales::{TAI, UTC};
 
     fn tai(seconds: i64) -> Time<TAI> {
         Time::new(TimeDelta::seconds(seconds))
@@ -386,6 +399,49 @@ mod tests {
         assert_eq!(series.len(), 3);
         assert_eq!(series.duration(), TimeDelta::seconds(2));
         assert_eq!(series.as_slice(), &[tai(0), tai(1), tai(2)]);
+    }
+
+    #[test]
+    fn utc_range_steps_in_elapsed_seconds_on_a_leap_day() {
+        let start = Time::<UTC>::from_isot_str("2016-12-31T23:59:59").unwrap();
+        let leap = Time::<UTC>::from_isot_str("2016-12-31T23:59:60").unwrap();
+        let end = Time::<UTC>::from_isot_str("2017-01-01T00:00:00").unwrap();
+        let step = TimeDelta::seconds(1);
+        let series = TimeSeries::from_range(start.clone(), end, step);
+
+        assert_eq!(series.as_slice(), &[start, leap]);
+        assert_eq!(series.intervals().collect::<Vec<_>>(), vec![step]);
+    }
+
+    #[test]
+    fn utc_range_iter_steps_back_through_a_leap_second() {
+        let start = Time::<UTC>::from_isot_str("2017-01-01T00:00:00").unwrap();
+        let end = Time::<UTC>::from_isot_str("2016-12-31T23:59:59").unwrap();
+        let mut range = TimeSeries::range_iter(start.clone(), end, TimeDelta::milliseconds(-500));
+
+        assert_eq!(range.next(), Some(start));
+        for expected in [
+            "2016-12-31T23:59:60.5",
+            "2016-12-31T23:59:60",
+            "2016-12-31T23:59:59.5",
+        ] {
+            assert_eq!(
+                range.next(),
+                Some(Time::<UTC>::from_isot_str(expected).unwrap())
+            );
+        }
+        assert_eq!(range.next(), None);
+    }
+
+    #[test]
+    fn utc_range_does_not_accumulate_rounding_between_samples() {
+        let start = Time::<UTC>::from_isot_str("2016-12-31T23:59:59").unwrap();
+        let end = Time::<UTC>::from_isot_str("2017-01-01T00:00:00").unwrap();
+        let step = TimeDelta::milliseconds(1);
+        let expected =
+            TimeSeries::range_iter(start.clone().tai(), end.clone().tai(), step).map(Time::utc);
+
+        assert!(TimeSeries::range_iter(start, end, step).eq(expected));
     }
 
     #[test]
