@@ -7,25 +7,35 @@ use crate::{Scale, Time};
 ///
 /// GLONASST follows UTC leap seconds and is 10,800 seconds ahead of UTC. Use
 /// [`crate::Time<GLONASST>`] to associate a value with this scale.
+///
+/// A UTC leap second occurs at 02:59:60 on the following GLONASS date.
+///
+/// ```
+/// use anytime::{Time, UTC};
+///
+/// let utc: Time<UTC> = "2016-12-31T23:59:60".parse().unwrap();
+/// assert_eq!(utc.glonasst().gregorian().to_string(), "2017-01-01 02:59:60");
+/// ```
 #[derive(Debug, Clone)]
 pub struct GLONASST;
 
 impl Scale for GLONASST {
     const NAME: &'static str = "GLONASST";
+    const UTC_DAY_OFFSET: Option<chrono::FixedOffset> = chrono::FixedOffset::east_opt(GLONASST_UTC);
 }
 
 impl_from_anytime!(GLONASST);
 
 impl From<Time<UTC>> for Time<GLONASST> {
     fn from(utc: Time<UTC>) -> Self {
-        utc.shift_scale_secs(GLONASST_UTC)
+        utc.shift_scale_secs(f64::from(GLONASST_UTC))
     }
 }
 impl_time_series_from!(UTC => GLONASST);
 
 impl From<Time<GLONASST>> for Time<UTC> {
     fn from(glonasst: Time<GLONASST>) -> Self {
-        glonasst.shift_scale_secs(-GLONASST_UTC)
+        glonasst.shift_scale_secs(-f64::from(GLONASST_UTC))
     }
 }
 impl_time_series_from!(GLONASST => UTC);
@@ -163,7 +173,7 @@ mod tests {
     use super::*;
     use crate::load_finals2000a;
     use crate::scales::common::assert_round_trip;
-    use chrono::{NaiveDate, TimeDelta};
+    use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 
     const EXAMPLE_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/finals2000A.all");
 
@@ -179,6 +189,23 @@ mod tests {
 
         assert_eq!(glonasst.value - utc.value, TimeDelta::hours(3));
         assert_eq!(glonasst.tai(), utc.tai());
+    }
+
+    #[test]
+    fn gregorian_follows_utc_across_the_leap_second() {
+        for (utc, local) in [
+            ("2016-12-31T12:00:00", "2016-12-31T15:00:00"),
+            ("2016-12-31T21:00:00", "2017-01-01T00:00:00"),
+            ("2016-12-31T23:59:59.750", "2017-01-01T02:59:59.750"),
+            ("2016-12-31T23:59:60", "2017-01-01T02:59:60"),
+            ("2016-12-31T23:59:60.250", "2017-01-01T02:59:60.250"),
+            ("2017-01-01T00:00:00", "2017-01-01T03:00:00"),
+        ] {
+            let utc: Time<UTC> = utc.parse().unwrap();
+            let expected: NaiveDateTime = local.parse().unwrap();
+            assert_eq!(utc.clone().glonasst().gregorian(), expected);
+            assert_eq!(local.parse::<Time<GLONASST>>().unwrap().utc(), utc);
+        }
     }
 
     #[test]

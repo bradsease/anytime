@@ -5,7 +5,7 @@ pub(crate) static TAI_TT: f64 = 32.184;
 pub(crate) static TAI_BDT: f64 = 33.0;
 pub(crate) static TAI_GPS: f64 = 19.0;
 pub(crate) static TAI_GST: f64 = 19.0;
-pub(crate) static GLONASST_UTC: f64 = 10_800.0;
+pub(crate) const GLONASST_UTC: i32 = 10_800;
 
 // Each entry is (UTC start JD, base TAI-UTC seconds, reference MJD, drift seconds/day).
 pub(crate) const TAI_UTC: &[(f64, f64, f64, f64)] = &[
